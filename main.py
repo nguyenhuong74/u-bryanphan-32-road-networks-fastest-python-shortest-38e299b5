@@ -10,8 +10,10 @@ consumed straight into the adjacency lists (no intermediate int list);
 edges are packed into single ints (node << 20 | length) and heap entries
 likewise (distance << 13 | node); _heapq is imported directly to skip
 compiling heapq.py. Maps with far more roads than node pairs keep only
-the shortest parallel road via a matrix pass. The reachable count and
-distance sum come from C-level count/sum over the distance array.
+the shortest parallel road via a matrix pass. Hubs are deduplicated and
+the search stops as soon as every node has settled, skipping any stale
+heap entries. The reachable count and distance sum come from C-level
+count/sum over the distance array.
 """
 from itertools import islice
 from os import listdir
@@ -29,7 +31,9 @@ def solve(data):
     out = []
     push = heappush
     pop = heappop
-    for _ in range(next(it)):
+    # Default 0: empty/whitespace-only input yields no maps instead of
+    # raising StopIteration.
+    for _ in range(next(it, 0)):
         n = next(it)
         m = next(it)
         s = next(it)
@@ -52,14 +56,22 @@ def solve(data):
         dist = [INF] * n
         for h in hubs:
             dist[h] = 0
-        hubs.sort()  # ascending packed entries (distance 0) form a heap
-        heap = hubs
+        # Deduplicate hubs: a repeated hub would "settle" twice and
+        # corrupt the settled count below. Ascending packed entries
+        # (all distance 0) already form a valid heap, so no heapify.
+        heap = sorted(set(hubs))
+        settled = 0
         while heap:
             x = pop(heap)
             u = x & 8191
             d = x >> 13
             if d != dist[u]:
                 continue
+            settled += 1
+            if settled == n:
+                # Every distance is final; do not pop the stale heap
+                # entries that may still be queued behind this one.
+                break
             for e in adj[u]:
                 nd = d + (e & 1048575)
                 v = e >> 20
@@ -68,7 +80,9 @@ def solve(data):
                     push(heap, nd << 13 | v)
         unreached = dist.count(INF)
         out.append(f"{n - unreached} {sum(dist) - INF * unreached}")
-    return "\n".join(out) + "\n"
+    # One trailing newline after the last map; nothing at all when
+    # there were no maps (empty input), rather than a stray blank line.
+    return "\n".join(out) + "\n" if out else ""
 
 
 def main():
@@ -78,7 +92,9 @@ def main():
         names = listdir("/input")
     except OSError:
         names = []
-    for name in names:
+    # Sorted so the choice is deterministic if /input ever holds more
+    # than the single expected test file (listdir order is arbitrary).
+    for name in sorted(names):
         if name.endswith(".in"):
             in_path = "/input/" + name
             out_path = "/output/" + name[:-3] + ".out"
